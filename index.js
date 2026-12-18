@@ -109,6 +109,7 @@ const PAGE = `<!doctype html>
   .ctl:hover { background:#1a2028; }
   .ctl:disabled { opacity:.6; cursor:default; }
   .ctl.on { border-color:var(--ok); color:var(--ok); background:#0f1d15; }
+  .ctl.danger { border-color:var(--bad); color:var(--bad); background:#1d1012; }
   body.embed header { padding:6px 10px; }
   body.embed .title { display:none; }
   main { flex:1; min-height:0; display:flex; align-items:center; justify-content:center;
@@ -132,6 +133,7 @@ const PAGE = `<!doctype html>
   <span class="url" id="url"></span>
   <span class="meta" id="meta">连接中…</span>
   <button class="ctl" id="agentTool" type="button" aria-pressed="false" title="允许当前会话的 Agent 使用浏览器">允许 Agent</button>
+  <button class="ctl" id="power" type="button" hidden title="关闭当前会话的浏览器">关闭浏览器</button>
   <button class="ctl" id="control" type="button" aria-pressed="false" title="接管浏览器输入">控制</button>
 </header>
 <main tabindex="0">
@@ -159,10 +161,13 @@ const PAGE = `<!doctype html>
   var main = document.querySelector('main');
   var controlBtn = document.getElementById('control');
   var agentToolBtn = document.getElementById('agentTool');
+  var powerBtn = document.getElementById('power');
   var toastEl = document.getElementById('toast');
   var frames = 0, lastAt = 0, connected = false;
   var controlActive = false, controlPending = false;
   var agentToolOn = false, agentToolPending = false;
+  var browserOnline = false, browserStateKnown = false;
+  var closeArmed = false, closeTimer = 0, powerAction = '', powerPending = false;
   var inputQueue = [], flushTimer = 0;
   var viewportTimer = 0;
   var viewportInView = (typeof IntersectionObserver === 'function') ? null : true;
@@ -232,6 +237,86 @@ const PAGE = `<!doctype html>
       }
       setAgentToolUi(r.enabled === true);
       showToast(r.enabled === true ? '当前会话的 Agent 可以使用浏览器' : '当前会话的 Agent 已不能使用浏览器');
+    });
+  });
+  function renderPowerUi() {
+    powerBtn.hidden = !browserStateKnown;
+    powerBtn.disabled = powerPending;
+    powerBtn.classList.remove('danger');
+    if (powerPending) {
+      powerBtn.textContent = powerAction === 'close' ? '关闭中…' : '启动中…';
+      powerBtn.title = powerAction === 'close' ? '正在关闭浏览器' : '正在启动浏览器';
+      return;
+    }
+    if (!browserOnline) {
+      powerBtn.textContent = '启动浏览器';
+      powerBtn.title = '启动当前会话的浏览器';
+      return;
+    }
+    if (closeArmed) {
+      powerBtn.textContent = '确认关闭？';
+      powerBtn.title = '再次点击确认关闭当前会话的浏览器';
+      powerBtn.classList.add('danger');
+      return;
+    }
+    powerBtn.textContent = '关闭浏览器';
+    powerBtn.title = '关闭当前会话的浏览器（需要再次点击确认）';
+  }
+  function setBrowserOnline(online) {
+    browserOnline = online === true;
+    browserStateKnown = true;
+    if (!browserOnline && closeArmed) {
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = 0;
+      }
+      closeArmed = false;
+    }
+    renderPowerUi();
+  }
+  powerBtn.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    if (powerPending) return;
+    if (!browserOnline) {
+      powerPending = true;
+      powerAction = 'start';
+      renderPowerUi();
+      postControl({ op: 'start-browser' }).then(function (r) {
+        powerPending = false;
+        powerAction = '';
+        renderPowerUi();
+        showToast(r.ok ? '正在启动浏览器' : '无法启动浏览器');
+      });
+      return;
+    }
+    if (!closeArmed) {
+      closeArmed = true;
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = setTimeout(function () {
+        closeTimer = 0;
+        closeArmed = false;
+        renderPowerUi();
+      }, 4000);
+      renderPowerUi();
+      return;
+    }
+    if (closeTimer) {
+      clearTimeout(closeTimer);
+      closeTimer = 0;
+    }
+    closeArmed = false;
+    powerPending = true;
+    powerAction = 'close';
+    renderPowerUi();
+    postControl({ op: 'close-browser' }).then(function (r) {
+      powerPending = false;
+      powerAction = '';
+      renderPowerUi();
+      if (!r.ok) {
+        showToast('无法关闭浏览器');
+        return;
+      }
+      showToast(r.closed === true ? '浏览器已关闭' : '浏览器已经停止');
     });
   });
   function updateControlUi() {
@@ -456,6 +541,7 @@ const PAGE = `<!doctype html>
     if (m.t === 'state') {
       connected = true;
       setOnline(!!m.online);
+      setBrowserOnline(!!m.online);
       titleEl.textContent = m.title || 'agent browser';
       urlEl.textContent = m.url || '';
       if (typeof m.agentTool === 'boolean') setAgentToolUi(m.agentTool);
@@ -470,6 +556,7 @@ const PAGE = `<!doctype html>
       frames++; lastAt = Date.now();
       hint.hidden = true;
       setOnline(true);
+      setBrowserOnline(true);
       meta.textContent = frames + ' 帧';
     }
   };
@@ -1393,6 +1480,7 @@ export function apply(ctx) {
   let controllerId
   let closed = false
   let closedByAgent = false
+  let closedByUser = false
 
   const send = (res, text) => { try { res.write(text) } catch {} }
 
@@ -1441,12 +1529,15 @@ export function apply(ctx) {
     return launcher
   }
 
-  const ensureRuntime = (allowAfterAgentClose = true) => {
+  const ensureRuntime = (allowAfterClose = true) => {
     if (closed) return Promise.reject(new Error('浏览器插件已关闭'))
-    if (closedByAgent && !allowAfterAgentClose) {
-      return Promise.reject(new Error('浏览器已被 agent 关闭'))
+    if ((closedByAgent || closedByUser) && !allowAfterClose) {
+      return Promise.reject(new Error('浏览器已被关闭'))
     }
-    if (closedByAgent) closedByAgent = false
+    if (closedByAgent || closedByUser) {
+      closedByAgent = false
+      closedByUser = false
+    }
     if (runtimePromise !== undefined) return runtimePromise
     runtimePromise = (async () => {
       const activeLauncher = await ensureLauncher()
@@ -1599,6 +1690,24 @@ export function apply(ctx) {
       const enabled = body.enabled === true
       setAgentToolEnabled(sessionId, enabled)
       reply(200, { ok: true, enabled })
+      return
+    }
+    if (body.op === 'close-browser') {
+      try {
+        const closed = await closeBrowserManually()
+        reply(200, { ok: true, closed })
+      } catch {
+        reply(503, { ok: false, error: 'close-failed' })
+      }
+      return
+    }
+    if (body.op === 'start-browser') {
+      try {
+        await startBrowserManually()
+        reply(200, { ok: true })
+      } catch {
+        reply(503, { ok: false, error: 'start-failed' })
+      }
       return
     }
     if (body.op === 'viewport') {
@@ -1902,6 +2011,7 @@ export function apply(ctx) {
     ]
     if (child?.pid !== undefined) lines.push(`pid: ${child.pid}`)
     if (closedByAgent) lines.push('agent-closed: yes (the next non-status browser action will start it again)')
+    if (closedByUser) lines.push('user-closed: yes (the browser was closed from the live view)')
     lines.push(`session: ${sessionId}`)
     lines.push('cdp: pipe')
     lines.push('sandbox: bwrap')
@@ -1927,6 +2037,7 @@ export function apply(ctx) {
     if (launcher === undefined) {
       stopRuntimeForLifecycle()
       closedByAgent = true
+      closedByUser = false
       publishState()
       return 'closed: no\nThe plugin-managed browser was not running. It will stay stopped until the next non-status browser action.'
     }
@@ -1934,10 +2045,31 @@ export function apply(ctx) {
     publishState()
     const closed = await launcher.closeOwned()
     closedByAgent = true
+    closedByUser = false
     publishState()
     return closed
       ? 'closed: yes\nThe plugin-managed Chromium has been stopped. The next non-status browser action (for example restart or goto) will start it again; live view alone will not relaunch it.'
       : 'closed: no\nThe plugin-managed browser was not running. It will stay stopped until the next non-status browser action.'
+  }
+
+  const closeBrowserManually = async () => {
+    if (closed) throw new Error('浏览器插件已关闭')
+    if (runtimePromise !== undefined) await runtimePromise.catch(() => {})
+    stopRuntimeForLifecycle()
+    let closedNow = false
+    if (launcher !== undefined) closedNow = await launcher.closeOwned()
+    closedByAgent = false
+    closedByUser = true
+    publishState()
+    return closedNow
+  }
+
+  const startBrowserManually = async () => {
+    if (closed) throw new Error('浏览器插件已关闭')
+    closedByAgent = false
+    closedByUser = false
+    await ensureRuntime()
+    return true
   }
 
   const restartBrowserForAgent = async () => {

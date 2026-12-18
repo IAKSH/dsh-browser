@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
     function LiveBody(props) {
       const title = typeof props.t === 'function' ? props.t('frameTitle') : 'Browser live view'
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
-      const src = '/browser-live?embed=1&v=0.7.1'
+      const src = '/browser-live?embed=1&v=0.8.0'
         + (sessionId === '' ? '' : '&session=' + encodeURIComponent(sessionId))
       return h('div', {
         style: {

@@ -155,7 +155,9 @@ try {
     control: fakeElement('control', '控制'),
     toast: fakeElement('toast'),
     agentTool: fakeElement('agentTool', '允许 Agent'),
+    power: fakeElement('power', '关闭浏览器'),
   }
+  elements.power.hidden = true
   const body = fakeElement('body')
   const document = {
     body,
