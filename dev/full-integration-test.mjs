@@ -1,5 +1,7 @@
 import { createServer, get as httpGet } from 'node:http'
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { apply } from '../index.js'
 
 if (!process.env.DSH_BROWSER_LIVE_STATE) throw new Error('DSH_BROWSER_LIVE_STATE must point at a temporary directory')
@@ -32,6 +34,8 @@ function addAgent(id) {
 }
 const agent = addAgent(testSession)
 const otherAgent = addAgent(otherSession)
+const outsideMarker = path.join(process.env.DSH_BROWSER_LIVE_STATE, 'outside-marker.html')
+writeFileSync(outsideMarker, '<!doctype html><title>OUTSIDE SECRET</title><h1>outside</h1>')
 const ctx = {
   effect(callback) {
     const dispose = callback()
@@ -368,10 +372,11 @@ try {
     throw new Error(`unexpected initial status: ${statusBefore}`)
   }
   if (!statusBefore.includes('cdp: pipe')) throw new Error(`browser is not using the CDP pipe: ${statusBefore}`)
+  if (!statusBefore.includes('sandbox: bwrap')) throw new Error(`browser is not sandboxed: ${statusBefore}`)
   const pidBefore = /pid: (\d+)/.exec(statusBefore)?.[1]
   if (pidBefore === undefined) throw new Error('status did not report a browser PID')
   const cmdline = processCommandLine(pidBefore)
-  if (!cmdline.includes('--remote-debugging-pipe') || cmdline.includes('--remote-debugging-port')) {
+  if (!cmdline.includes('--unshare-pid') || !cmdline.includes('--remote-debugging-pipe') || cmdline.includes('--remote-debugging-port')) {
     throw new Error(`browser is not on a pipe-only CDP transport: ${cmdline}`)
   }
   await run({ action: 'goto', url: pageBase })
@@ -404,6 +409,22 @@ try {
   const reopened = await run({ action: 'status' })
   if (!reopened.includes('state: running') || !reopened.includes('owned-by-plugin: yes')) {
     throw new Error(`unexpected reopened status: ${reopened}`)
+  }
+  let outsideLoaded = false
+  try {
+    const outside = await tool.execute({ action: 'goto', url: pathToFileURL(outsideMarker).href }, { signal, agent })
+    outsideLoaded = String(outside).includes('OUTSIDE SECRET') || String(outside).includes('status: loaded')
+  } catch (error) {
+    console.log('outside file blocked:', String(error.message).split('\n')[0])
+  }
+  if (outsideLoaded) throw new Error('browser read a host file outside its bwrap root')
+  console.log('host file outside the sandbox is not readable')
+
+  if (process.env.DSH_BROWSER_LIVE_TEST_NETWORK === '1') {
+    await run({ action: 'goto', url: 'https://example.com/' })
+    const networkTitle = await run({ action: 'title' })
+    if (!networkTitle.toLowerCase().includes('example')) throw new Error(`sandboxed network navigation failed: ${networkTitle}`)
+    console.log('sandboxed network navigation passed')
   }
   console.log('status / restart / close / reopen lifecycle passed')
 

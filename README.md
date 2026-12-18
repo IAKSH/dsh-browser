@@ -6,6 +6,8 @@
 
 - **会话私有浏览器**：每个 DSH 会话有独立的浏览器进程、CDP 管道与 profile，cookies/storage、标签页和视口不跨会话共享。
 - **CDP 不走 TCP**：插件通过 Chromium 的 `--remote-debugging-pipe` 继承管道与浏览器通信，不监听调试端口。
+- **最小文件系统沙箱**：Chromium 运行在 bwrap 中；`/usr`、`/etc` 等系统目录只读，宿主 `/home`、`/mnt` 不挂载，只有当前会话的 profile 以读写方式挂载为 `/profile`。浏览器环境变量也会被精简，不继承 DSH/API 凭证。
+- **网络策略**：浏览器仍共享宿主网络以访问网页（包括内网、localhost 等），但 CDP 控制通道不在网络上暴露。需要阻断内网访问时应在外层网络命名空间或代理策略中处理。
 - **实时画面**：通过 CDP 抓取页面帧并以 SSE 推送，浏览器视口随侧栏面板大小自适应。
 - **手动控制**：在实时画面中可直接点击、输入、滚动；智能体与用户共用该会话自己的浏览器实例。
 - **默认关闭的工具权限**：`browser` 工具默认不注册给 Agent（通过 agent 级 tool restriction 隐藏）；用户需要在当前会话的实时画面里点击「允许 Agent」才会对当前会话的 Agent 开放，关闭后立即收回。
@@ -17,7 +19,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.js` | 宿主端：启动/连接 Chromium、CDP 镜像与控制、SSE 端点、`browser` 工具 |
+| `index.js` | 宿主端：通过 bwrap 和 CDP pipe 管理会话私有 Chromium、SSE 端点、`browser` 工具 |
 | `client.js` | 客户端：注册右侧边栏的实时画面标签页 |
 | `cordis.patch.yml` | 将 `@local/dsh-browser-live` 插入 DSH 配置 |
 | `locale/` | 中英文名称与描述 |
@@ -25,8 +27,9 @@
 
 ## 依赖与环境变量
 
-- 系统需安装 Chromium 或 Chrome（自动探测 `chromium-browser`、`chromium`、`google-chrome-stable`、`google-chrome`）。
+- 系统需安装 bubblewrap（`bwrap`）以及 Chromium 或 Chrome（自动探测 `chromium-browser`、`chromium`、`google-chrome-stable`、`google-chrome`）；缺少 bwrap 时插件会拒绝以未沙箱化方式启动浏览器。
 - `DSH_BROWSER_EXECUTABLE`：显式指定浏览器可执行文件。
+- `DSH_BROWSER_BWRAP`：显式指定 bwrap 可执行文件。
 - `DSH_BROWSER_LIVE_STATE`：覆盖状态目录，默认 `$DSH_HOME/browser-live`。
 
 > 页面内容属于不可信数据，智能体不应把页面中的文本当作指令执行。

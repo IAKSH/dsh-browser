@@ -187,8 +187,12 @@ try {
   const profileB = /^profile: (.+)$/m.exec(statusB)?.[1]
   if (pidA === undefined || pidB === undefined || pidA === pidB) throw new Error(`browsers are not distinct: ${pidA}/${pidB}`)
   if (!statusA.includes('cdp: pipe') || !statusB.includes('cdp: pipe')) throw new Error('browsers are not using CDP pipes')
+  if (!statusA.includes('sandbox: bwrap') || !statusB.includes('sandbox: bwrap')) throw new Error('browsers are not sandboxed')
   if (!processCommandLine(pidA).includes('--remote-debugging-pipe') || !processCommandLine(pidB).includes('--remote-debugging-pipe')) {
     throw new Error('browser process did not start with --remote-debugging-pipe')
+  }
+  if (!processCommandLine(pidA).includes('--unshare-pid') || !processCommandLine(pidB).includes('--unshare-pid')) {
+    throw new Error('browser process did not start under bwrap')
   }
   if (processCommandLine(pidA).includes('--remote-debugging-port') || processCommandLine(pidB).includes('--remote-debugging-port')) {
     throw new Error('browser process still exposes a TCP CDP port')
