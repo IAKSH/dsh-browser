@@ -116,6 +116,7 @@ const PAGE = `<!doctype html>
     background:#000; position:relative; outline:none; }
   main.controlling { cursor:crosshair; touch-action:none; }
   img.screen { max-width:100%; max-height:100%; display:block; user-select:none; -webkit-user-drag:none; }
+  img.screen[hidden] { display:none; }
   .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
     color:var(--dim); pointer-events:none; }
   .hint[hidden] { display:none; }

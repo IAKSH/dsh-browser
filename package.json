@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-browser-live",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "type": "module",
   "description": "Bundled per-session headless browser runtime for DSH: launches a private bwrap-sandboxed Chromium per session over a CDP pipe, mirrors and controls it in a right-sidebar live view with manual start/close (close requires confirmation), keeps its viewport synced to the panel, and only exposes the browser agent tool after the user enables it for that session.",

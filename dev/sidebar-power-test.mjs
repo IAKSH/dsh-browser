@@ -68,6 +68,9 @@ try {
   const pageResponse = await fetch(`${pluginBase}/browser-live?session=${encodeURIComponent(sessionId)}`)
   if (!pageResponse.ok) throw new Error(`page failed: ${pageResponse.status}`)
   const html = await pageResponse.text()
+  if (!/img\.screen\[hidden\]\s*\{\s*display:\s*none;?\s*\}/.test(html)) {
+    throw new Error('hidden screen image can still render and overlap the placeholder')
+  }
   const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html)
   if (scriptMatch === null) throw new Error('page script not found')
 
