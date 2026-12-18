@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Browser live view",
+    "description": "Bundled headless browser runtime: launches system Chromium, shows and controls it in a DSH right-sidebar tab, syncs the viewport to the panel, and exposes a browser agent tool with status, restart, and close controls."
+  }
+}

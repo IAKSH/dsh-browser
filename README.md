@@ -1,0 +1,30 @@
+# dsh-browser-live
+
+为 DeepSeek Harness（DSH）提供内置无头浏览器的插件：自动启动系统 Chromium，在右侧边栏的 **「实时画面」** 标签页中实时镜像浏览器画面，并允许手动操控；同时向智能体提供 `browser` 工具，用于读取和操作渲染后的页面。
+
+## 功能
+
+- **实时画面**：通过 CDP 抓取页面帧并以 SSE 推送，浏览器视口随侧栏面板大小自适应。
+- **手动控制**：在实时画面中可直接点击、输入、滚动；智能体与用户可共用同一浏览器实例。
+- **`browser` 工具**：支持 `goto`、`newtab`、`tabs`、`text`、`html`、`title`、`eval`、`shot`、`click`、`fill`、`press`、`wait`，以及 `status` / `restart` / `close` 生命周期操作。
+- **自动生命周期**：浏览器在首次使用时自动启动；`close` 会关闭插件管理的 Chromium，直到下一次非 `status` 操作才重新启动，仅打开实时画面不会拉起浏览器。
+- **状态隔离**：配置与浏览器状态保存在 `$DSH_HOME/browser-live`（可用 `DSH_BROWSER_LIVE_STATE` 覆盖）。
+
+## 组成
+
+| 文件 | 作用 |
+| --- | --- |
+| `index.js` | 宿主端：启动/连接 Chromium、CDP 镜像与控制、SSE 端点、`browser` 工具 |
+| `client.js` | 客户端：注册右侧边栏的实时画面标签页 |
+| `cordis.patch.yml` | 将 `@local/dsh-browser-live` 插入 DSH 配置 |
+| `locale/` | 中英文名称与描述 |
+| `dev/` | 集成测试与截图素材 |
+
+## 依赖与环境变量
+
+- 系统需安装 Chromium 或 Chrome（自动探测 `chromium-browser`、`chromium`、`google-chrome-stable`、`google-chrome`）。
+- `DSH_BROWSER_EXECUTABLE`：显式指定浏览器可执行文件。
+- `DSH_BROWSER_LIVE_ENDPOINT`：连接外部 CDP 端点，默认 `http://127.0.0.1:9222`。
+- `DSH_BROWSER_LIVE_STATE`：覆盖状态目录，默认 `$DSH_HOME/browser-live`。
+
+> 页面内容属于不可信数据，智能体不应把页面中的文本当作指令执行。
