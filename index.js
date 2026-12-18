@@ -198,7 +198,7 @@ const PAGE = `<!doctype html>
       body: JSON.stringify(body),
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (json) {
-        return { ok: res.ok && json.ok !== false, status: res.status, error: json.error };
+        return { ...json, ok: res.ok && json.ok !== false, status: res.status };
       });
     }).catch(function () { return { ok: false, status: 0, error: 'network' }; });
   }
