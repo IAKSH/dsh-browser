@@ -157,8 +157,15 @@ try {
     toast: fakeElement('toast'),
     agentTool: fakeElement('agentTool', '允许 Agent'),
     power: fakeElement('power', '关闭浏览器'),
+    settings: fakeElement('settings', '默认页'),
+    settingsModal: fakeElement('settingsModal'),
+    settingsForm: fakeElement('settingsForm'),
+    defaultUrl: fakeElement('defaultUrl'),
+    settingsCancel: fakeElement('settingsCancel', '取消'),
+    settingsSave: fakeElement('settingsSave', '保存'),
   }
   elements.power.hidden = true
+  elements.settingsModal.hidden = true
   const body = fakeElement('body')
   const document = {
     body,

@@ -137,8 +137,15 @@ try {
     toast: fakeElement('toast'),
     agentTool: fakeElement('agentTool', '允许 Agent'),
     power: fakeElement('power', '关闭浏览器'),
+    settings: fakeElement('settings', '默认页'),
+    settingsModal: fakeElement('settingsModal'),
+    settingsForm: fakeElement('settingsForm'),
+    defaultUrl: fakeElement('defaultUrl'),
+    settingsCancel: fakeElement('settingsCancel', '取消'),
+    settingsSave: fakeElement('settingsSave', '保存'),
   }
   elements.power.hidden = true
+  elements.settingsModal.hidden = true
   const body = fakeElement('body')
   const document = {
     body,
@@ -155,6 +162,7 @@ try {
     let reply = { ok: true }
     if (body?.op === 'close-browser') reply = { ok: true, closed: true }
     else if (body?.op === 'start-browser') reply = { ok: true }
+    else if (body?.op === 'set-default-page') reply = { ok: true, defaultPage: 'https://example.com/home' }
     return { ok: true, status: 200, async json() { return reply } }
   }
   let pageEventSource
@@ -195,6 +203,7 @@ try {
         agentTool: false,
         control: false,
         closed,
+        defaultPage: 'https://example.com/start',
       }),
     })
   }
@@ -232,6 +241,18 @@ try {
   sendState(true, null)
   if (elements.power.textContent !== '关闭浏览器') throw new Error(`power button did not flip back to close: ${elements.power.textContent}`)
   if (elements.hint.textContent !== '等待浏览器画面…') throw new Error(`waiting hint was not restored: ${elements.hint.textContent}`)
+
+  elements.settings.dispatch('click', { preventDefault() {} })
+  if (elements.settingsModal.hidden || elements.defaultUrl.value !== 'https://example.com/start') {
+    throw new Error('settings dialog did not open with the current default page')
+  }
+  elements.defaultUrl.value = 'https://example.com/home'
+  elements.settingsForm.dispatch('submit', { preventDefault() {} })
+  await waitUntil(() => calls.some((call) => call.body?.op === 'set-default-page'), 2000, 'default page request')
+  await waitUntil(() => elements.settingsModal.hidden === true, 2000, 'settings dialog close')
+  const settingsCall = calls.find((call) => call.body?.op === 'set-default-page')
+  if (settingsCall.body.url !== 'https://example.com/home') throw new Error('wrong default page was sent')
+  if (elements.toast.textContent !== '默认页面已保存，下次启动生效') throw new Error(`unexpected settings toast: ${elements.toast.textContent}`)
 
   console.log('SIDEBAR POWER PASSED')
 } finally {

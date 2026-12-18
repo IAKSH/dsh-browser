@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "浏览器实时画面",
-    "description": "内置会话私有浏览器运行时：每个会话拥有独立的 bwrap 沙箱 Chromium、profile 与 CDP 管道；在 DSH 右侧边栏实时显示并可手动操控，支持手动启停（关闭需二次确认），Agent 的 browser 工具默认关闭，可在侧栏按会话开启。"
+    "description": "内置会话私有浏览器运行时：每个会话拥有独立的 bwrap 沙箱 Chromium、profile 与 CDP 管道；在 DSH 右侧边栏实时显示并可手动操控，支持手动启停（关闭需二次确认）、可配置默认页面，Agent 的 browser 工具默认关闭，可在侧栏按会话开启。"
   }
 }

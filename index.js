@@ -44,6 +44,7 @@ const STATE_DIR = path.resolve(
   || path.join(DSH_HOME, 'browser-live'),
 )
 const SESSIONS_DIR = path.join(STATE_DIR, 'sessions')
+const SETTINGS_FILE = path.join(STATE_DIR, 'settings.json')
 const AGENT_TOOL_FILE = 'agent-tool.json'
 const TOOL_TEXT_LIMIT = 20000
 const TOOL_RESULT_LIMIT = 8000
@@ -79,6 +80,50 @@ function writeAgentToolPreference(sessionId, enabled) {
   const artifacts = sessionArtifacts(sessionId)
   mkdirSync(artifacts.root, { recursive: true })
   writeFileSync(artifacts.prefFile, `${JSON.stringify({ enabled: enabled === true }, null, 2)}\n`)
+}
+
+function readSettings() {
+  try {
+    const value = JSON.parse(readFileSync(SETTINGS_FILE, 'utf8'))
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch {
+    return {}
+  }
+}
+
+function normalizeDefaultPage(value) {
+  if (typeof value !== 'string') return { error: 'bad-url' }
+  let input = value.trim()
+  if (input.length > 4096) return { error: 'bad-url' }
+  if (input === '' || /^about:blank$/i.test(input)) return { url: '' }
+  if (input.includes('://') && !/^https?:\/\//i.test(input)) return { error: 'bad-url' }
+  if (/^about:/i.test(input)) return { error: 'bad-url' }
+  if (!/^https?:\/\//i.test(input)) input = `https://${input}`
+  let parsed
+  try {
+    parsed = new URL(input)
+  } catch {
+    return { error: 'bad-url' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { error: 'bad-url' }
+  return { url: parsed.href }
+}
+
+function readDefaultPage() {
+  const raw = readSettings().defaultPage
+  if (typeof raw !== 'string') return ''
+  const normalized = normalizeDefaultPage(raw)
+  return normalized.error === undefined ? normalized.url : ''
+}
+
+function writeDefaultPage(value) {
+  const normalized = normalizeDefaultPage(value)
+  if (normalized.error !== undefined) return normalized
+  const settings = readSettings()
+  settings.defaultPage = normalized.url
+  mkdirSync(STATE_DIR, { recursive: true })
+  writeFileSync(SETTINGS_FILE, `${JSON.stringify(settings, null, 2)}\n`)
+  return normalized
 }
 
 export const name = 'browser-live'
@@ -125,6 +170,18 @@ const PAGE = `<!doctype html>
     background:rgba(17,21,27,.94); color:var(--fg); font-size:12px; opacity:0;
     transition:opacity .18s; pointer-events:none; white-space:nowrap; }
   .toast.show { opacity:1; }
+  .overlay { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center;
+    padding:20px; background:rgba(0,0,0,.62); }
+  .overlay[hidden] { display:none; }
+  .panel { width:min(420px,100%); max-height:100%; overflow:auto; display:flex; flex-direction:column; gap:12px;
+    padding:16px; border:1px solid var(--line); border-radius:10px; background:#11151a;
+    box-shadow:0 18px 50px rgba(0,0,0,.45); }
+  .panel h2 { margin:0; font-size:14px; }
+  .panel label { display:flex; flex-direction:column; gap:6px; color:var(--dim); font-size:12px; }
+  .panel input { width:100%; height:32px; padding:0 9px; border:1px solid var(--line); border-radius:7px;
+    background:#0b0e12; color:var(--fg); font:inherit; }
+  .panel .tip { margin:0; color:var(--dim); font-size:12px; line-height:1.5; }
+  .panel .row { display:flex; justify-content:flex-end; gap:8px; }
 </style>
 </head>
 <body>
@@ -134,6 +191,7 @@ const PAGE = `<!doctype html>
   <span class="url" id="url"></span>
   <span class="meta" id="meta">连接中…</span>
   <button class="ctl" id="agentTool" type="button" aria-pressed="false" title="允许当前会话的 Agent 使用浏览器">允许 Agent</button>
+  <button class="ctl" id="settings" type="button" title="设置浏览器默认页面">默认页</button>
   <button class="ctl" id="power" type="button" hidden title="关闭当前会话的浏览器">关闭浏览器</button>
   <button class="ctl" id="control" type="button" aria-pressed="false" title="接管浏览器输入">控制</button>
 </header>
@@ -142,6 +200,19 @@ const PAGE = `<!doctype html>
   <div class="hint" id="hint">等待浏览器画面…</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </main>
+<div class="overlay" id="settingsModal" hidden>
+  <form class="panel" id="settingsForm">
+    <h2>浏览器设置</h2>
+    <label>默认页面
+      <input id="defaultUrl" type="text" placeholder="https://example.com/（留空为空白页）" spellcheck="false" autocomplete="off">
+    </label>
+    <p class="tip">留空使用 about:blank。保存后对所有会话之后启动的浏览器，以及不带 URL 的新建标签页生效。</p>
+    <div class="row">
+      <button class="ctl" id="settingsCancel" type="button">取消</button>
+      <button class="ctl on" id="settingsSave" type="submit">保存</button>
+    </div>
+  </form>
+</div>
 <script>
 (function () {
   if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
@@ -163,12 +234,19 @@ const PAGE = `<!doctype html>
   var controlBtn = document.getElementById('control');
   var agentToolBtn = document.getElementById('agentTool');
   var powerBtn = document.getElementById('power');
+  var settingsBtn = document.getElementById('settings');
+  var settingsModal = document.getElementById('settingsModal');
+  var settingsForm = document.getElementById('settingsForm');
+  var defaultUrlInput = document.getElementById('defaultUrl');
+  var settingsCancel = document.getElementById('settingsCancel');
+  var settingsSave = document.getElementById('settingsSave');
   var toastEl = document.getElementById('toast');
   var frames = 0, lastAt = 0, connected = false;
   var controlActive = false, controlPending = false;
   var agentToolOn = false, agentToolPending = false;
   var browserOnline = false, browserStateKnown = false;
   var closeArmed = false, closeTimer = 0, powerAction = '', powerPending = false;
+  var defaultPage = '', settingsPending = false;
   var inputQueue = [], flushTimer = 0;
   var viewportTimer = 0;
   var viewportInView = (typeof IntersectionObserver === 'function') ? null : true;
@@ -334,6 +412,49 @@ const PAGE = `<!doctype html>
       }
       showToast(r.closed === true ? '浏览器已关闭' : '浏览器已经停止');
     });
+  });
+  function openSettings() {
+    defaultUrlInput.value = defaultPage;
+    settingsPending = false;
+    settingsSave.disabled = false;
+    settingsModal.hidden = false;
+    try { defaultUrlInput.focus(); } catch (e) {}
+  }
+  function closeSettings() {
+    settingsModal.hidden = true;
+    settingsPending = false;
+    settingsSave.disabled = false;
+  }
+  settingsBtn.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    openSettings();
+  });
+  settingsCancel.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    closeSettings();
+  });
+  settingsModal.addEventListener('click', function (ev) {
+    if (ev.target === settingsModal) closeSettings();
+  });
+  settingsForm.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (settingsPending) return;
+    settingsPending = true;
+    settingsSave.disabled = true;
+    postControl({ op: 'set-default-page', url: defaultUrlInput.value }).then(function (r) {
+      settingsPending = false;
+      settingsSave.disabled = false;
+      if (!r.ok) {
+        showToast(r.error === 'bad-url' ? '默认页面 URL 无效' : '无法保存默认页面');
+        return;
+      }
+      defaultPage = typeof r.defaultPage === 'string' ? r.defaultPage : '';
+      closeSettings();
+      showToast(defaultPage === '' ? '默认页面已设为空白页' : '默认页面已保存，下次启动生效');
+    });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && !settingsModal.hidden) closeSettings();
   });
   function updateControlUi() {
     controlBtn.textContent = controlActive ? '退出控制' : '控制';
@@ -561,6 +682,7 @@ const PAGE = `<!doctype html>
       titleEl.textContent = m.title || 'agent browser';
       urlEl.textContent = m.url || '';
       if (typeof m.agentTool === 'boolean') setAgentToolUi(m.agentTool);
+      if (typeof m.defaultPage === 'string') defaultPage = m.defaultPage;
       if (m.online && !lastAt) meta.textContent = '已连接，等待画面';
       if (m.control === false && controlActive) {
         stopControlLocal(false);
@@ -762,10 +884,11 @@ class CdpPipe {
 
 /** Launches and supervises one session's private system Chromium. */
 class BrowserLauncher {
-  constructor(artifacts) {
+  constructor(artifacts, initialUrl) {
     this.profileDir = artifacts.profileDir
     this.logsDir = artifacts.logsDir
     this.chromiumLog = artifacts.chromiumLog
+    this.initialUrl = initialUrl
     this.child = undefined
     this.pipe = undefined
     this.starting = undefined
@@ -809,6 +932,14 @@ class BrowserLauncher {
     }
     if (this.stopping) throw new Error('浏览器启动已取消')
     this.lastOutput = ''
+    let initialPage = 'about:blank'
+    try {
+      const requested = typeof this.initialUrl === 'function' ? this.initialUrl() : this.initialUrl
+      if (typeof requested === 'string' && requested !== '') {
+        const normalized = normalizeDefaultPage(requested)
+        if (normalized.error === undefined && normalized.url !== '') initialPage = normalized.url
+      }
+    } catch {}
     const chromeArgs = [
       '--headless=new',
       '--remote-debugging-pipe',
@@ -817,7 +948,7 @@ class BrowserLauncher {
       '--no-default-browser-check',
       '--disable-background-networking',
       '--window-size=1366,900',
-      'about:blank',
+      initialPage,
     ]
     const args = [
       '--die-with-parent',
@@ -1514,6 +1645,7 @@ export function apply(ctx) {
     title: mirror?.current.title ?? '',
     agentTool: readAgentToolPreference(sessionId),
     closed: closedByAgent ? 'agent' : (closedByUser ? 'user' : null),
+    defaultPage: readDefaultPage(),
   })
 
   const publishState = () => {
@@ -1543,7 +1675,7 @@ export function apply(ctx) {
 
   const ensureLauncher = async () => {
     if (launcher === undefined) {
-      launcher = new BrowserLauncher(artifacts)
+      launcher = new BrowserLauncher(artifacts, () => readDefaultPage() || 'about:blank')
     }
     return launcher
   }
@@ -1726,6 +1858,21 @@ export function apply(ctx) {
         reply(200, { ok: true })
       } catch {
         reply(503, { ok: false, error: 'start-failed' })
+      }
+      return
+    }
+    if (body.op === 'set-default-page') {
+      try {
+        const normalized = normalizeDefaultPage(body.url)
+        if (normalized.error !== undefined) {
+          reply(400, { ok: false, error: 'bad-url' })
+          return
+        }
+        writeDefaultPage(normalized.url)
+        for (const state of states.values()) state.publishState()
+        reply(200, { ok: true, defaultPage: normalized.url })
+      } catch {
+        reply(500, { ok: false, error: 'settings-write-failed' })
       }
       return
     }
@@ -2120,7 +2267,9 @@ export function apply(ctx) {
     }
     if (action === 'newtab') {
       const runtime = await ensureRuntime()
-      const url = typeof args.url === 'string' && args.url.trim() !== '' ? args.url.trim() : undefined
+      const url = typeof args.url === 'string' && args.url.trim() !== ''
+        ? args.url.trim()
+        : (readDefaultPage() || undefined)
       const snapshot = await createTab(runtime, url, exec.signal)
       return `new tab | url: ${snapshot.url}\ntitle: ${snapshot.title}`
     }
