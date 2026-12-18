@@ -137,7 +137,7 @@ const PAGE = `<!doctype html>
   <button class="ctl" id="control" type="button" aria-pressed="false" title="接管浏览器输入">控制</button>
 </header>
 <main tabindex="0">
-  <img class="screen" id="screen" alt="live browser view">
+  <img class="screen" id="screen" alt="live browser view" hidden>
   <div class="hint" id="hint">等待浏览器画面…</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </main>
@@ -185,7 +185,7 @@ const PAGE = `<!doctype html>
     if (!on) meta.textContent = note || '浏览器未运行';
   }
   function tick() {
-    if (!connected) return;
+    if (!connected || !browserOnline) return;
     var idle = lastAt ? Date.now() - lastAt : 0;
     if (idle > 3000) {
       hint.hidden = false;
@@ -262,15 +262,30 @@ const PAGE = `<!doctype html>
     powerBtn.textContent = '关闭浏览器';
     powerBtn.title = '关闭当前会话的浏览器（需要再次点击确认）';
   }
-  function setBrowserOnline(online) {
+  function setBrowserOnline(online, closed) {
+    var wasKnown = browserStateKnown;
+    var wasOnline = browserOnline;
     browserOnline = online === true;
     browserStateKnown = true;
-    if (!browserOnline && closeArmed) {
-      if (closeTimer) {
-        clearTimeout(closeTimer);
-        closeTimer = 0;
+    if (!browserOnline) {
+      if (closeArmed) {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = 0;
+        }
+        closeArmed = false;
       }
-      closeArmed = false;
+      frames = 0;
+      lastAt = 0;
+      screen.hidden = true;
+      if (typeof screen.removeAttribute === 'function') screen.removeAttribute('src');
+      else screen.src = '';
+      hint.hidden = false;
+      hint.textContent = closed === true ? '浏览器已关闭' : '等待浏览器画面…';
+    } else if (!wasKnown || !wasOnline) {
+      screen.hidden = true;
+      hint.hidden = false;
+      hint.textContent = '等待浏览器画面…';
     }
     renderPowerUi();
   }
@@ -541,7 +556,7 @@ const PAGE = `<!doctype html>
     if (m.t === 'state') {
       connected = true;
       setOnline(!!m.online);
-      setBrowserOnline(!!m.online);
+      setBrowserOnline(!!m.online, m.closed === 'agent' || m.closed === 'user');
       titleEl.textContent = m.title || 'agent browser';
       urlEl.textContent = m.url || '';
       if (typeof m.agentTool === 'boolean') setAgentToolUi(m.agentTool);
@@ -551,12 +566,14 @@ const PAGE = `<!doctype html>
         showToast('控制权已释放');
       }
     } else if (m.t === 'frame') {
+      if (browserStateKnown && !browserOnline) return;
       connected = true;
+      setBrowserOnline(true, false);
       screen.src = 'data:image/jpeg;base64,' + m.d;
+      screen.hidden = false;
       frames++; lastAt = Date.now();
       hint.hidden = true;
       setOnline(true);
-      setBrowserOnline(true);
       meta.textContent = frames + ' 帧';
     }
   };
@@ -1495,6 +1512,7 @@ export function apply(ctx) {
     url: mirror?.current.url ?? '',
     title: mirror?.current.title ?? '',
     agentTool: readAgentToolPreference(sessionId),
+    closed: closedByAgent ? 'agent' : (closedByUser ? 'user' : null),
   })
 
   const publishState = () => {

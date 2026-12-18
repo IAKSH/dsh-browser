@@ -124,6 +124,9 @@ try {
   const close = await postControl({ op: 'close-browser' })
   if (!close.ok || close.closed !== true) throw new Error(`manual close failed: ${JSON.stringify(close)}`)
   await waitUntil(() => messages.filter((message) => message.t === 'state').at(-1)?.online === false, 10000, 'SSE offline after manual close')
+  if (messages.filter((message) => message.t === 'state').at(-1)?.closed !== 'user') {
+    throw new Error('manual close did not publish the closed-by-user state')
+  }
   await sleep(1200)
   if (online()) throw new Error('browser was auto-restarted after manual close')
   if (!(await agentToolDenied())) throw new Error('agent tool became available after manual close')
@@ -134,6 +137,9 @@ try {
   const start = await postControl({ op: 'start-browser' })
   if (!start.ok) throw new Error(`manual start failed: ${JSON.stringify(start)}`)
   await waitUntil(online, 30000, 'SSE online after manual start')
+  if (messages.filter((message) => message.t === 'state').at(-1)?.closed != null) {
+    throw new Error('manual start did not clear the closed state')
+  }
   if (!(await agentToolDenied())) throw new Error('manual start enabled the agent tool')
   console.log('manual start worked while agent permission stayed off')
 

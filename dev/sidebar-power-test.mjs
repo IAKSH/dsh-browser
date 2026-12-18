@@ -113,6 +113,7 @@ try {
       },
       setAttribute(name, value) { this[name] = value },
       getAttribute(name) { return this[name] },
+      removeAttribute(name) { delete this[name] },
       focus() {},
       setPointerCapture() {},
       releasePointerCapture() {},
@@ -181,7 +182,7 @@ try {
   }
   runInNewContext(scriptMatch[1], context, { filename: 'browser-live-page.js' })
 
-  const sendState = (online) => {
+  const sendState = (online, closed = null) => {
     pageEventSource.onmessage({
       data: JSON.stringify({
         t: 'state',
@@ -190,6 +191,7 @@ try {
         title: online ? 'Example Domain' : '',
         agentTool: false,
         control: false,
+        closed,
       }),
     })
   }
@@ -198,6 +200,11 @@ try {
   if (elements.power.hidden || elements.power.textContent !== '关闭浏览器') {
     throw new Error(`power button did not show close: ${elements.power.textContent}`)
   }
+  pageEventSource.onmessage({ data: JSON.stringify({ t: 'frame', d: 'AAAA' }) })
+  if (elements.screen.hidden || elements.screen.src !== 'data:image/jpeg;base64,AAAA') {
+    throw new Error('frame was not rendered')
+  }
+  if (!elements.hint.hidden) throw new Error('hint was not hidden after a frame')
 
   elements.power.dispatch('click', { preventDefault() {} })
   if (elements.power.textContent !== '确认关闭？') throw new Error(`first click did not arm confirmation: ${elements.power.textContent}`)
@@ -208,14 +215,20 @@ try {
   await waitUntil(() => elements.power.disabled === false, 2000, 'close request completion')
   if (elements.toast.textContent !== '浏览器已关闭') throw new Error(`unexpected close toast: ${elements.toast.textContent}`)
   if (calls.filter((call) => call.body?.op === 'close-browser').length !== 1) throw new Error('close request was sent more than once')
-  sendState(false)
+  sendState(false, 'user')
+  if (!elements.screen.hidden) throw new Error('old frame stayed visible after close')
+  if (elements.screen.src !== undefined) throw new Error('old frame source was not cleared')
+  if (elements.hint.hidden || elements.hint.textContent !== '浏览器已关闭') {
+    throw new Error(`closed placeholder was not shown: ${elements.hint.textContent}`)
+  }
   if (elements.power.textContent !== '启动浏览器') throw new Error(`power button did not flip to start: ${elements.power.textContent}`)
 
   elements.power.dispatch('click', { preventDefault() {} })
   await waitUntil(() => calls.some((call) => call.body?.op === 'start-browser'), 2000, 'start request')
   await waitUntil(() => elements.power.disabled === false, 2000, 'start request completion')
-  sendState(true)
+  sendState(true, null)
   if (elements.power.textContent !== '关闭浏览器') throw new Error(`power button did not flip back to close: ${elements.power.textContent}`)
+  if (elements.hint.textContent !== '等待浏览器画面…') throw new Error(`waiting hint was not restored: ${elements.hint.textContent}`)
 
   console.log('SIDEBAR POWER PASSED')
 } finally {

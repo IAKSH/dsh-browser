@@ -136,6 +136,7 @@ try {
       },
       setAttribute(name, value) { this[name] = value },
       getAttribute(name) { return this[name] },
+      removeAttribute(name) { delete this[name] },
       focus() {},
       setPointerCapture() {},
       releasePointerCapture() {},
