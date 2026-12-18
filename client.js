@@ -2,8 +2,8 @@
  * Browser live view — sidebar tab.
  *
  * Client half: registers a right-Sidebar page type whose body embeds the
- * existing same-origin /browser-live page. That page already owns the CDP
- * mirror, auth, and SSE; this module only provides the DSH tab entry.
+ * existing same-origin /browser-live page for this DSH session. The page owns
+ * that session's private CDP mirror, auth, and SSE.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-browser-live',
@@ -47,6 +47,9 @@ window.__ModuleLoader__.load({
 
     function LiveBody(props) {
       const title = typeof props.t === 'function' ? props.t('frameTitle') : 'Browser live view'
+      const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
+      const src = '/browser-live?embed=1&v=0.6.0'
+        + (sessionId === '' ? '' : '&session=' + encodeURIComponent(sessionId))
       return h('div', {
         style: {
           display: 'flex',
@@ -58,7 +61,7 @@ window.__ModuleLoader__.load({
           background: '#000',
         },
       }, h('iframe', {
-        src: '/browser-live?embed=1&v=0.5.0',
+        src,
         title,
         style: {
           display: 'block',

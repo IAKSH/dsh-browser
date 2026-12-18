@@ -1,6 +1,22 @@
 import { createServer } from 'node:http'
-import { existsSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { apply } from '../index.js'
+
+if (!process.env.DSH_BROWSER_LIVE_STATE) throw new Error('DSH_BROWSER_LIVE_STATE must point at a temporary directory')
+const sessionId = `consolidation-${process.pid}`
+const stateRoot = path.join(
+  process.env.DSH_BROWSER_LIVE_STATE,
+  'sessions',
+  createHash('sha256').update(sessionId).digest('hex').slice(0, 24),
+)
+mkdirSync(stateRoot, { recursive: true })
+writeFileSync(path.join(stateRoot, 'agent-tool.json'), '{"enabled":true}\n')
+const agent = {
+  id: sessionId,
+  ctx: { tools: { restrict() { return () => {} } } },
+}
 
 const disposers = []
 const routes = new Map()
@@ -22,7 +38,10 @@ const ctx = {
       tool = definition
       return () => { if (tool === definition) tool = undefined }
     },
+    guard() { return () => {} },
   },
+  agents: { list: () => [agent], get: (id) => (id === sessionId ? agent : undefined) },
+  on() { return () => {} },
 }
 
 apply(ctx)
@@ -60,7 +79,7 @@ const base = `http://127.0.0.1:${address.port}`
 const signal = new AbortController().signal
 
 async function run(args) {
-  const result = await tool.execute(args, { signal })
+  const result = await tool.execute(args, { signal, agent })
   console.log(`\n> ${JSON.stringify(args)}\n${result}`)
   return result
 }

@@ -5,6 +5,11 @@ import { apply } from '../index.js'
 
 const port = Number(process.argv[2] || 9333)
 const routes = new Map()
+const sessionId = 'dev-session'
+const agent = {
+  id: sessionId,
+  ctx: { tools: { restrict() { return () => {} } } },
+}
 
 const ctx = {
   webServer: {
@@ -13,6 +18,12 @@ const ctx = {
       return () => routes.delete(route.path)
     },
   },
+  tools: {
+    register() { return () => {} },
+    guard() { return () => {} },
+  },
+  agents: { list: () => [agent], get: (id) => (id === sessionId ? agent : undefined) },
+  on() { return () => {} },
   effect(fn) { return fn() },
 }
 
@@ -35,5 +46,5 @@ const server = http.createServer((req, res) => {
 })
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`harness on http://127.0.0.1:${port}/browser-live`)
+  console.log(`harness on http://127.0.0.1:${port}/browser-live?session=${sessionId}`)
 })

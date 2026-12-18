@@ -2,9 +2,36 @@ import { createServer, get as httpGet } from 'node:http'
 import { existsSync, rmSync, statSync } from 'node:fs'
 import { apply } from '../index.js'
 
+if (!process.env.DSH_BROWSER_LIVE_STATE) throw new Error('DSH_BROWSER_LIVE_STATE must point at a temporary directory')
+
 const disposers = []
 const routes = new Map()
 let tool
+const guards = []
+const agentListeners = new Map()
+const sessions = new Map()
+const testSession = `test-session-${process.pid}`
+const otherSession = `other-session-${process.pid}`
+function addAgent(id) {
+  const restrictions = new Set()
+  const agent = {
+    id,
+    __restrictions: restrictions,
+    ctx: {
+      tools: {
+        restrict(filter) {
+          const restriction = { filter }
+          restrictions.add(restriction)
+          return () => { restrictions.delete(restriction) }
+        },
+      },
+    },
+  }
+  sessions.set(id, agent)
+  return agent
+}
+const agent = addAgent(testSession)
+const otherAgent = addAgent(otherSession)
 const ctx = {
   effect(callback) {
     const dispose = callback()
@@ -22,10 +49,26 @@ const ctx = {
       tool = definition
       return () => { if (tool === definition) tool = undefined }
     },
+    guard(check) {
+      guards.push(check)
+      return () => { const index = guards.indexOf(check); if (index >= 0) guards.splice(index, 1) }
+    },
+  },
+  agents: {
+    list: () => [...sessions.values()],
+    get: (id) => sessions.get(id),
+  },
+  on(event, listener) {
+    if (!agentListeners.has(event)) agentListeners.set(event, new Set())
+    agentListeners.get(event).add(listener)
+    return () => { agentListeners.get(event)?.delete(listener) }
   },
 }
 apply(ctx)
 if (tool === undefined) throw new Error('browser tool was not registered')
+if (agent.__restrictions.size === 0 || otherAgent.__restrictions.size === 0) {
+  throw new Error('browser tool was not restricted for the default-off sessions')
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function waitUntil(predicate, timeoutMs, label) {
@@ -112,14 +155,14 @@ const pluginBase = `http://127.0.0.1:${pluginServer.address().port}`
 
 const signal = new AbortController().signal
 async function run(args) {
-  const result = await tool.execute(args, { signal })
+  const result = await tool.execute(args, { signal, agent })
   console.log(`> ${JSON.stringify(args)} => ${String(result).split('\n')[0].slice(0, 140)}`)
   return String(result)
 }
 
 async function postControl(body) {
   for (let attempt = 0; attempt < 20; attempt++) {
-    const response = await fetch(`${pluginBase}/browser-live/control`, {
+    const response = await fetch(`${pluginBase}/browser-live/control?session=${encodeURIComponent(testSession)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -135,7 +178,7 @@ function openViewer(clientId) {
   const messages = []
   let buffer = ''
   let finished = false
-  const req = httpGet(`${pluginBase}/browser-live/stream?client=${encodeURIComponent(clientId)}`, (res) => {
+  const req = httpGet(`${pluginBase}/browser-live/stream?session=${encodeURIComponent(testSession)}&client=${encodeURIComponent(clientId)}`, (res) => {
     res.setEncoding('utf8')
     res.on('data', (chunk) => {
       buffer += chunk
@@ -170,6 +213,25 @@ let viewer
 try {
   console.log('tool registered:', tool.name, '| routes:', [...routes.keys()].join(', '))
 
+  const defaultGuard = guards.find((check) => check({ name: 'browser', agent, arguments: { action: 'status' } }) !== undefined)
+  if (defaultGuard === undefined) throw new Error('browser guard did not deny the default-off session')
+  let denied = false
+  try {
+    await tool.execute({ action: 'status' }, { signal, agent })
+  } catch {
+    denied = true
+  }
+  if (!denied) throw new Error('browser tool ran while the session was disabled')
+
+  viewer = openViewer('integration-viewer')
+  await waitUntil(() => viewer.messages.length > 0, 5000, 'viewer connection')
+  const enabled = await postControl({ clientId: 'integration-viewer', op: 'agent-tool', enabled: true })
+  if (!enabled.ok || enabled.enabled !== true) throw new Error(`agent-tool enable failed: ${JSON.stringify(enabled)}`)
+  if (agent.__restrictions.size !== 0) throw new Error('enabled session still has a browser restriction')
+  if (otherAgent.__restrictions.size === 0) throw new Error('other session lost its browser restriction')
+  const ownGuardResult = guards.map((check) => check({ name: 'browser', agent, arguments: { action: 'status' } }))
+  if (ownGuardResult.some((result) => typeof result === 'string')) throw new Error('enabled session is still guard-denied')
+
   const goto = await run({ action: 'goto', url: pageBase })
   if (!goto.includes('Integration Test')) throw new Error('goto title mismatch')
   if ((await run({ action: 'title' })) !== 'Integration Test') throw new Error('title mismatch')
@@ -191,7 +253,6 @@ try {
 
   await run({ action: 'eval', expression: 'window.__clicks = 0; document.getElementById("out").textContent = ""' })
 
-  viewer = openViewer('integration-viewer')
   await waitUntil(() => viewer.messages.some((m) => m.t === 'frame'), 15000, 'first live frame')
   const viewportResponse = await postControl({ clientId: 'integration-viewer', op: 'viewport', width: 600, height: 700 })
   if (!viewportResponse.ok) throw new Error(`viewport post failed: ${JSON.stringify(viewportResponse)}`)
@@ -202,13 +263,6 @@ try {
     action: 'eval',
     expression: 'JSON.stringify({ iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight, sw: screen.width, sh: screen.height, compact: document.getElementById("mode").textContent })',
   }))
-  await waitUntil(
-    () => viewer.messages.some((m) => m.t === 'frame' && m.width === 600),
-    15000,
-    '600px-wide live frame',
-  )
-  console.log('live frame reached 600px width')
-
   const metrics = JSON.parse(await run({
     action: 'eval',
     expression: 'JSON.stringify({ iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight, sw: screen.width, sh: screen.height, compact: document.getElementById("mode").textContent })',
@@ -333,7 +387,7 @@ try {
   if (!stopped.includes('state: stopped') || !stopped.includes('owned-by-plugin: no')) {
     throw new Error(`browser should stay stopped after close: ${stopped}`)
   }
-  const endpoint = process.env.DSH_BROWSER_LIVE_ENDPOINT
+  const endpoint = /^endpoint: (\S+)$/m.exec(stopped)?.[1]
   if (endpoint !== undefined) {
     const stillUp = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) })
       .then(() => true).catch(() => false)

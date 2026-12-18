@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-browser-live",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
-  "description": "Bundled headless browser runtime for DSH: launches system Chromium, mirrors and controls it in a right-sidebar live view, keeps its viewport synced to the panel, and exposes a browser agent tool with status/restart/close lifecycle actions.",
+  "description": "Bundled per-session headless browser runtime for DSH: launches a private Chromium per session, mirrors and controls it in a right-sidebar live view, keeps its viewport synced to the panel, and only exposes the browser agent tool after the user enables it for that session.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
