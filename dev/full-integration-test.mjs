@@ -1,5 +1,5 @@
 import { createServer, get as httpGet } from 'node:http'
-import { existsSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { apply } from '../index.js'
 
 if (!process.env.DSH_BROWSER_LIVE_STATE) throw new Error('DSH_BROWSER_LIVE_STATE must point at a temporary directory')
@@ -94,6 +94,10 @@ function jpegDimensions(base64) {
     i += 2 + length
   }
   return undefined
+}
+
+function processCommandLine(pid) {
+  try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8') } catch { return '' }
 }
 
 const pageHtml = `<!doctype html>
@@ -363,7 +367,13 @@ try {
   if (!statusBefore.includes('state: running') || !statusBefore.includes('owned-by-plugin: yes')) {
     throw new Error(`unexpected initial status: ${statusBefore}`)
   }
+  if (!statusBefore.includes('cdp: pipe')) throw new Error(`browser is not using the CDP pipe: ${statusBefore}`)
   const pidBefore = /pid: (\d+)/.exec(statusBefore)?.[1]
+  if (pidBefore === undefined) throw new Error('status did not report a browser PID')
+  const cmdline = processCommandLine(pidBefore)
+  if (!cmdline.includes('--remote-debugging-pipe') || cmdline.includes('--remote-debugging-port')) {
+    throw new Error(`browser is not on a pipe-only CDP transport: ${cmdline}`)
+  }
   await run({ action: 'goto', url: pageBase })
 
   const restarted = await run({ action: 'restart' })
@@ -380,6 +390,7 @@ try {
   await run({ action: 'goto', url: pageBase })
   if ((await run({ action: 'title' })) !== 'Integration Test') throw new Error('goto after restart failed')
 
+  const closePid = /pid: (\d+)/.exec(await run({ action: 'status' }))?.[1]
   const closed = await run({ action: 'close' })
   if (!closed.includes('closed: yes')) throw new Error(`unexpected close result: ${closed}`)
   await sleep(2500)
@@ -387,12 +398,7 @@ try {
   if (!stopped.includes('state: stopped') || !stopped.includes('owned-by-plugin: no')) {
     throw new Error(`browser should stay stopped after close: ${stopped}`)
   }
-  const endpoint = /^endpoint: (\S+)$/m.exec(stopped)?.[1]
-  if (endpoint !== undefined) {
-    const stillUp = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) })
-      .then(() => true).catch(() => false)
-    if (stillUp) throw new Error('closed browser still answers CDP')
-  }
+  if (closePid !== undefined && existsSync(`/proc/${closePid}`)) throw new Error(`closed browser PID ${closePid} is still alive`)
   await run({ action: 'goto', url: pageBase })
   if ((await run({ action: 'title' })) !== 'Integration Test') throw new Error('goto after close failed')
   const reopened = await run({ action: 'status' })

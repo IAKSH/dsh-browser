@@ -1,10 +1,11 @@
 # dsh-browser-live
 
-为 DeepSeek Harness（DSH）提供内置无头浏览器的插件：每个会话拥有自己独立的 Chromium、CDP 端点和 profile；在右侧边栏的 **「实时画面」** 标签页中实时镜像浏览器画面，并允许手动操控。`browser` 工具默认对 Agent 隐藏，只有用户在实时画面侧栏中为当前会话点击 **「允许 Agent」** 后才会开放。
+为 DeepSeek Harness（DSH）提供内置无头浏览器的插件：每个会话拥有自己独立的 Chromium、CDP 管道和 profile；在右侧边栏的 **「实时画面」** 标签页中实时镜像浏览器画面，并允许手动操控。`browser` 工具默认对 Agent 隐藏，只有用户在实时画面侧栏中为当前会话点击 **「允许 Agent」** 后才会开放。
 
 ## 功能
 
-- **会话私有浏览器**：每个 DSH 会话有独立的浏览器进程、CDP 端点与 profile，cookies/storage、标签页和视口不跨会话共享。
+- **会话私有浏览器**：每个 DSH 会话有独立的浏览器进程、CDP 管道与 profile，cookies/storage、标签页和视口不跨会话共享。
+- **CDP 不走 TCP**：插件通过 Chromium 的 `--remote-debugging-pipe` 继承管道与浏览器通信，不监听调试端口。
 - **实时画面**：通过 CDP 抓取页面帧并以 SSE 推送，浏览器视口随侧栏面板大小自适应。
 - **手动控制**：在实时画面中可直接点击、输入、滚动；智能体与用户共用该会话自己的浏览器实例。
 - **默认关闭的工具权限**：`browser` 工具默认不注册给 Agent（通过 agent 级 tool restriction 隐藏）；用户需要在当前会话的实时画面里点击「允许 Agent」才会对当前会话的 Agent 开放，关闭后立即收回。

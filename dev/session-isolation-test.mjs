@@ -1,4 +1,5 @@
 import { createServer, get as httpGet } from 'node:http'
+import { existsSync, readFileSync } from 'node:fs'
 import { apply } from '../index.js'
 
 if (!process.env.DSH_BROWSER_LIVE_STATE) throw new Error('DSH_BROWSER_LIVE_STATE must point at a temporary directory')
@@ -73,6 +74,10 @@ async function waitUntil(predicate, timeoutMs, label) {
     await sleep(100)
   }
   throw new Error(`timeout waiting for ${label}`)
+}
+
+function processCommandLine(pid) {
+  try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8') } catch { return '' }
 }
 
 const pageHtml = `<!doctype html>
@@ -178,18 +183,20 @@ try {
   const statusB = await run(agentB, { action: 'status' })
   const pidA = /^pid: (\d+)$/m.exec(statusA)?.[1]
   const pidB = /^pid: (\d+)$/m.exec(statusB)?.[1]
-  const endpointA = /^endpoint: (\S+)$/m.exec(statusA)?.[1]
-  const endpointB = /^endpoint: (\S+)$/m.exec(statusB)?.[1]
   const profileA = /^profile: (.+)$/m.exec(statusA)?.[1]
   const profileB = /^profile: (.+)$/m.exec(statusB)?.[1]
   if (pidA === undefined || pidB === undefined || pidA === pidB) throw new Error(`browsers are not distinct: ${pidA}/${pidB}`)
-  if (endpointA === undefined || endpointB === undefined || endpointA === endpointB) {
-    throw new Error(`CDP endpoints are not distinct: ${endpointA}/${endpointB}`)
+  if (!statusA.includes('cdp: pipe') || !statusB.includes('cdp: pipe')) throw new Error('browsers are not using CDP pipes')
+  if (!processCommandLine(pidA).includes('--remote-debugging-pipe') || !processCommandLine(pidB).includes('--remote-debugging-pipe')) {
+    throw new Error('browser process did not start with --remote-debugging-pipe')
+  }
+  if (processCommandLine(pidA).includes('--remote-debugging-port') || processCommandLine(pidB).includes('--remote-debugging-port')) {
+    throw new Error('browser process still exposes a TCP CDP port')
   }
   if (profileA === undefined || profileB === undefined || profileA === profileB) {
     throw new Error(`profiles are not distinct: ${profileA}/${profileB}`)
   }
-  console.log('per-session processes, endpoints and profiles are distinct')
+  console.log('per-session processes, CDP pipes and profiles are distinct')
 
   await run(agentA, { action: 'goto', url: pageBase })
   await run(agentB, { action: 'goto', url: pageBase })
@@ -215,15 +222,12 @@ try {
 
   const closedA = await run(agentA, { action: 'close' })
   if (!closedA.includes('closed: yes')) throw new Error(`close A failed: ${closedA}`)
-  await sleep(1200)
+  await waitUntil(() => !existsSync(`/proc/${pidA}`), 6000, 'session A browser exit')
   const closedStatusA = await run(agentA, { action: 'status' })
   const runningStatusB = await run(agentB, { action: 'status' })
   if (!closedStatusA.includes('state: stopped')) throw new Error(`session A did not stop: ${closedStatusA}`)
   if (!runningStatusB.includes('state: running')) throw new Error(`session B stopped with session A: ${runningStatusB}`)
-  const stillUpA = await fetch(`${endpointA}/json/version`, { signal: AbortSignal.timeout(1000) }).then(() => true).catch(() => false)
-  if (stillUpA) throw new Error('session A CDP endpoint still responds after close')
-  const stillUpB = await fetch(`${endpointB}/json/version`, { signal: AbortSignal.timeout(1000) }).then(() => true).catch(() => false)
-  if (!stillUpB) throw new Error('session B CDP endpoint stopped when session A closed')
+  if (!existsSync(`/proc/${pidB}`)) throw new Error('session B browser stopped when session A closed')
   console.log('close/restart lifecycle is isolated per session')
 
   console.log('SESSION ISOLATION PASSED')
