@@ -2,6 +2,7 @@
   "name": "@local/dsh-browser-live",
   "version": "0.9.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Bundled per-session headless browser runtime for DSH: launches a private bwrap-sandboxed Chromium per session over a CDP pipe, mirrors and controls it in a right-sidebar live view with manual start/close (close requires confirmation), configurable default page, viewport sync, and a per-session default-off Agent browser tool.",
   "exports": {
