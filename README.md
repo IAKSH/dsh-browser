@@ -14,7 +14,7 @@
 - **关闭后占位**：浏览器关闭后立即清空最后一帧并隐藏画面，在中央显示「浏览器已关闭」；重新启动时显示等待画面，收到新帧后再显示。
 - **默认页面**：实时画面标题栏的「默认页」按钮可设置插件级默认页面；未设置时使用 `about:blank`。保存后对所有会话之后启动的浏览器，以及不带 URL 的新建标签页生效。支持 http/https 地址，输入裸域名会自动补 `https://`；配置保存在 `$DSH_HOME/browser-live/settings.json`。
 - **默认关闭的工具权限**：`browser` 工具默认不注册给 Agent（通过 agent 级 tool restriction 隐藏）；用户需要在当前会话的实时画面里点击「允许 Agent」才会对当前会话的 Agent 开放，关闭后立即收回。
-- **全局会话管理**：DSH 设置中的「Agent 浏览器」页面列出所有正在运行浏览器的会话，可逐个关闭浏览器或切换该会话的 Agent 权限，也可关闭全部浏览器、禁用全部 Agent 权限（包括未运行会话的权限）。
+- **全局会话管理**：DSH 设置中的「Agent 浏览器」页面列出所有正在运行浏览器的会话，可逐个关闭浏览器或切换该会话的 Agent 权限，也可关闭全部浏览器、禁用全部 Agent 权限（包括未运行会话的权限）。该页面默认以「Agent 浏览器」入口加入左侧栏面板列表，可在设置页中关闭；关闭后仍可从 DSH 设置或插件详情页打开。
 - **`browser` 工具**：支持 `goto`、`newtab`、`tabs`、`text`、`html`、`title`、`eval`、`shot`、`click`、`fill`、`press`、`wait`，以及 `status` / `restart` / `close` 生命周期操作。
 - **自动生命周期**：浏览器在首次使用时自动启动；`close` 会关闭插件管理的 Chromium，直到下一次非 `status` 操作才重新启动，仅打开实时画面不会拉起浏览器。
 - **状态隔离**：配置与每个会话的浏览器状态保存在 `$DSH_HOME/browser-live/sessions/`（可用 `DSH_BROWSER_LIVE_STATE` 覆盖）。
@@ -24,7 +24,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `index.js` | 宿主端：通过 bwrap 和 CDP pipe 管理会话私有 Chromium、SSE 端点、`browser` 工具 |
-| `client.js` | 客户端：注册右侧边栏的实时画面标签页和「Agent 浏览器」设置页 |
+| `client.js` | 客户端：注册右侧边栏的实时画面标签页、设置页与左侧栏「Agent 浏览器」面板 |
 | `cordis.patch.yml` | 将 `@local/dsh-browser-live` 插入 DSH 配置 |
 | `locale/` | 中英文名称与描述 |
 | `dev/` | 本地集成测试与开发 harness（需要系统安装 Chromium 与 bwrap） |

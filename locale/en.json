@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Browser live view",
-    "description": "Bundled per-session headless browser runtime: each session gets a private bwrap-sandboxed Chromium, profile, and CDP pipe; view and control it in a DSH right-sidebar tab, with manual start/close (confirmed close), a configurable default page, and a default-off Agent tool toggle. A settings page lists running browser sessions and closes browsers or manages Agent access per session or across all sessions."
+    "description": "Bundled per-session headless browser runtime: each session gets a private bwrap-sandboxed Chromium, profile, and CDP pipe; view and control it in a DSH right-sidebar tab, with manual start/close (confirmed close), a configurable default page, and a default-off Agent tool toggle. A settings page lists running browser sessions and closes browsers or manages Agent access per session or across all sessions; it can also appear in the left sidebar, with a setting to hide that entry."
   }
 }

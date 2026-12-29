@@ -118,13 +118,17 @@ const pluginServer = createServer((req, res) => {
 await new Promise((resolve) => pluginServer.listen(0, '127.0.0.1', resolve))
 const pluginBase = `http://127.0.0.1:${pluginServer.address().port}`
 
-async function listSessions() {
+async function listResponse() {
   const response = await fetch(`${pluginBase}/browser-live/sessions`)
   const json = await response.json()
   if (!response.ok || json.ok !== true || !Array.isArray(json.sessions)) {
     throw new Error(`unexpected list response: ${response.status} ${JSON.stringify(json)}`)
   }
-  return json.sessions
+  return json
+}
+
+async function listSessions() {
+  return (await listResponse()).sessions
 }
 
 async function post(body) {
@@ -138,7 +142,21 @@ async function post(body) {
 
 const signal = new AbortController().signal
 try {
-  if ((await listSessions()).length !== 0) throw new Error('empty session list expected')
+  const initial = await listResponse()
+  if (initial.sessions.length !== 0) throw new Error('empty session list expected')
+  if (initial.settings?.sidebarEntry !== true) throw new Error('left sidebar entry should be enabled by default')
+
+  let sidebarResult = await post({ op: 'set-sidebar-entry', enabled: false })
+  if (!sidebarResult.ok || sidebarResult.enabled !== false) {
+    throw new Error(`disable sidebar entry failed: ${JSON.stringify(sidebarResult)}`)
+  }
+  if ((await listResponse()).settings?.sidebarEntry !== false) throw new Error('sidebar preference was not returned')
+  const storedSettings = JSON.parse(readFileSync(path.join(process.env.DSH_BROWSER_LIVE_STATE, 'settings.json'), 'utf8'))
+  if (storedSettings.sidebarEntry !== false) throw new Error('sidebar preference was not persisted')
+  sidebarResult = await post({ op: 'set-sidebar-entry', enabled: true })
+  if (!sidebarResult.ok || sidebarResult.enabled !== true) {
+    throw new Error(`enable sidebar entry failed: ${JSON.stringify(sidebarResult)}`)
+  }
 
   for (const agent of [agentA, agentB]) {
     const result = await post({ op: 'set-agent-tool', sessionId: agent.id, enabled: true })

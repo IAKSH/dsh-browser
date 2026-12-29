@@ -2,9 +2,10 @@
  * Browser live view — sidebar tab and settings page.
  *
  * Client half: registers a right-Sidebar page type whose body embeds the
- * existing same-origin /browser-live page for this DSH session, and a
- * Settings section that lists running browser sessions. The page owns that
- * session's private CDP mirror, auth, and SSE.
+ * existing same-origin /browser-live page for this DSH session, a Settings
+ * section that lists running browser sessions, and an optional left-sidebar
+ * panel for the same page. The page owns that session's private CDP mirror,
+ * auth, and SSE.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-browser-live',
@@ -17,6 +18,20 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'browser-live'
     const SETTINGS_SECTION_ID = 'browser-live'
     const SESSIONS_ENDPOINT = '/browser-live/sessions'
+    const sidebarEntryPreference = {
+      value: null,
+      listeners: new Set(),
+      set(value) {
+        const next = value === true
+        if (this.value === next) return
+        this.value = next
+        for (const listener of this.listeners) listener()
+      },
+      subscribe(listener) {
+        this.listeners.add(listener)
+        return () => { this.listeners.delete(listener) }
+      },
+    }
 
     const zh = {
       tab: '实时画面',
@@ -53,6 +68,11 @@ window.__ModuleLoader__.load({
       disableAllDone: '已禁用全部 Agent 权限。',
       browserClosed: '浏览器已关闭。',
       globalTitle: '全局操作',
+      sidebarEntryTitle: '在左侧栏显示「Agent 浏览器」',
+      sidebarEntryHint: '关闭后左侧栏不再显示入口，仍可在 设置 → Agent 浏览器 中打开本页。',
+      sidebarEntryShown: '已显示',
+      sidebarEntryHidden: '已隐藏',
+      sidebarEntryDone: '已更新左侧栏显示设置。',
     }
     const en = {
       tab: 'Live view',
@@ -89,6 +109,11 @@ window.__ModuleLoader__.load({
       disableAllDone: 'All Agent access disabled.',
       browserClosed: 'Browser closed.',
       globalTitle: 'Global actions',
+      sidebarEntryTitle: 'Show "Agent browser" in the sidebar',
+      sidebarEntryHint: 'When off, the sidebar entry is hidden; open this page from Settings → Agent browser.',
+      sidebarEntryShown: 'Shown',
+      sidebarEntryHidden: 'Hidden',
+      sidebarEntryDone: 'Sidebar visibility updated.',
     }
 
     function LiveIcon({ size = 16 }) {
@@ -111,7 +136,7 @@ window.__ModuleLoader__.load({
     function LiveBody(props) {
       const title = typeof props.t === 'function' ? props.t('frameTitle') : 'Browser live view'
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
-      const src = '/browser-live?embed=1&v=0.10.0'
+      const src = '/browser-live?embed=1&v=0.11.0'
         + (sessionId === '' ? '' : '&session=' + encodeURIComponent(sessionId))
       return h('div', {
         style: {
@@ -140,6 +165,7 @@ window.__ModuleLoader__.load({
 
     const SETTINGS_CSS = `
 .bl-settings { display:flex; flex-direction:column; gap:16px; padding:8px 0 24px; color:var(--dsw-alias-label-primary); font-size:13px; line-height:22px; }
+.bl-settings h1 { margin:0; font-size:20px; line-height:28px; font-weight:500; }
 .bl-settings h2 { margin:0; font-size:16px; line-height:24px; font-weight:500; }
 .bl-settings h3 { margin:0; font-size:14px; line-height:20px; font-weight:500; }
 .bl-settings-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
@@ -151,6 +177,14 @@ window.__ModuleLoader__.load({
 @media (hover:hover) { .bl-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); } }
 .bl-btn:focus-visible { outline:var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset:2px; }
 .bl-btn-danger { color:var(--dsw-alias-state-error-primary); }
+.bl-panel { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); }
+.bl-panel-scroll { flex:1; min-width:0; min-height:0; overflow-y:auto; }
+.bl-panel-content { max-width:960px; margin:0 auto; padding:28px clamp(20px,4vw,48px) 48px; }
+.bl-preference { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 14px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-xl); background:var(--dsw-alias-bg-layer-1); }
+.bl-preference-copy { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.bl-preference-title { font-size:14px; line-height:20px; font-weight:500; }
+.bl-preference-hint { color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; }
+.bl-preference .bl-switch { flex:none; }
 .bl-session-list { display:flex; flex-direction:column; gap:8px; margin:0; padding:0; list-style:none; }
 .bl-session { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 14px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-xl); background:var(--dsw-alias-bg-layer-1); }
 .bl-session-main { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 260px; }
@@ -185,6 +219,10 @@ window.__ModuleLoader__.load({
   .bl-session { flex-direction:column; align-items:flex-start; }
   .bl-session-actions { align-items:flex-start; }
   .bl-confirm { justify-content:flex-start; }
+  .bl-preference { flex-direction:column; align-items:flex-start; }
+}
+@media (max-width: 767px) {
+  .bl-panel-content { padding:20px 16px 32px; }
 }
 `
 
@@ -207,6 +245,24 @@ window.__ModuleLoader__.load({
       }).catch(function () {
         return { ok: false, status: 0, error: 'network' }
       })
+    }
+
+    function applySettingsResult(result) {
+      if (result === null || typeof result !== 'object') return
+      const settings = result.settings
+      if (settings === null || typeof settings !== 'object') return
+      if (typeof settings.sidebarEntry === 'boolean') sidebarEntryPreference.set(settings.sidebarEntry)
+    }
+
+    function useSidebarEntry() {
+      const [value, setValue] = React.useState(sidebarEntryPreference.value)
+      React.useEffect(function () {
+        setValue(sidebarEntryPreference.value)
+        return sidebarEntryPreference.subscribe(function () {
+          setValue(sidebarEntryPreference.value)
+        })
+      }, [])
+      return value
     }
 
     function BrowserSessionRow(props) {
@@ -267,6 +323,8 @@ window.__ModuleLoader__.load({
 
     function BrowserSettings(props) {
       const t = typeof props.t === 'function' ? props.t : function (key) { return key }
+      const headingTag = props.headingTag === 'h1' ? 'h1' : 'h2'
+      const sidebarEntry = useSidebarEntry()
       const [sessions, setSessions] = React.useState([])
       const [loading, setLoading] = React.useState(true)
       const [loadError, setLoadError] = React.useState(false)
@@ -291,6 +349,7 @@ window.__ModuleLoader__.load({
             setLoading(false)
             return
           }
+          applySettingsResult(result)
           setSessions(result.sessions)
           setLoadError(false)
           setLoading(false)
@@ -308,7 +367,7 @@ window.__ModuleLoader__.load({
         }
       }, [refresh])
 
-      const runAction = React.useCallback(function (key, body, successText) {
+      const runAction = React.useCallback(function (key, body, successText, onSuccess) {
         if (busyRef.current) return
         busyRef.current = true
         setBusy(key)
@@ -321,6 +380,7 @@ window.__ModuleLoader__.load({
           if (!result.ok) {
             setNotice({ kind: 'error', text: t('actionFailed') })
           } else {
+            if (typeof onSuccess === 'function') onSuccess(result)
             setNotice({
               kind: 'done',
               text: typeof successText === 'function' ? successText(result) : successText,
@@ -335,16 +395,42 @@ window.__ModuleLoader__.load({
       const confirmingSession = confirming !== null && confirming !== 'close-all' && confirming !== 'disable-all'
         ? confirming
         : null
+      const sidebarEntryOn = sidebarEntry === true
 
       return h(React.Fragment, null,
         h('style', null, SETTINGS_CSS),
         h('section', { className: 'bl-settings', 'aria-busy': anyBusy ? 'true' : 'false' },
           h('div', { className: 'bl-settings-head' },
             h('div', { className: 'bl-settings-title' },
-              h('h2', null, t('settingsTitle')),
+              h(headingTag, null, t('settingsTitle')),
               h('p', { className: 'bl-settings-desc' }, t('settingsDescription')),
             ),
             h('button', { className: 'bl-btn', type: 'button', onClick: refresh, disabled: anyBusy }, t('refresh')),
+          ),
+          h('div', { className: 'bl-preference' },
+            h('div', { className: 'bl-preference-copy' },
+              h('span', { className: 'bl-preference-title' }, t('sidebarEntryTitle')),
+              h('span', { className: 'bl-preference-hint' }, t('sidebarEntryHint')),
+            ),
+            h('button', {
+              type: 'button',
+              role: 'switch',
+              'aria-checked': sidebarEntryOn ? 'true' : 'false',
+              'aria-label': t('sidebarEntryTitle'),
+              className: 'bl-switch' + (sidebarEntryOn ? ' is-on' : ''),
+              disabled: anyBusy || sidebarEntry === null,
+              onClick: function () {
+                const next = !sidebarEntryOn
+                runAction(
+                  'sidebar-entry',
+                  { op: 'set-sidebar-entry', enabled: next },
+                  t('sidebarEntryDone'),
+                  function () { sidebarEntryPreference.set(next) },
+                )
+              },
+            },
+            h('span', { className: 'bl-switch-track', 'aria-hidden': 'true' }, h('span', { className: 'bl-switch-thumb' })),
+            h('span', { className: 'bl-switch-text' }, sidebarEntryOn ? t('sidebarEntryShown') : t('sidebarEntryHidden'))),
           ),
           loading && !showList ? h('p', { className: 'bl-muted' }, t('settingsLoading')) : null,
           loadError ? h('div', { className: 'bl-error', role: 'alert' },
@@ -458,6 +544,17 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function BrowserPanel(props) {
+      const t = typeof props.t === 'function' ? props.t : function (key) { return key }
+      return h('div', { className: 'bl-panel' },
+        h('div', { className: 'bl-panel-scroll' },
+          h('div', { className: 'bl-panel-content' },
+            h(BrowserSettings, { t, headingTag: 'h1' }),
+          ),
+        ),
+      )
+    }
+
     function apply(ctx) {
       const t = ctx.locale.bind(NS)
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'browser-live: dictionaries')
@@ -489,6 +586,54 @@ window.__ModuleLoader__.load({
         name: 'settings.section.icon',
         id: SETTINGS_SECTION_ID,
       }, LiveIcon)), 'browser-live: settings icon')
+      ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
+        name: 'main',
+        key: SETTINGS_SECTION_ID,
+        locale: NS,
+      }, BrowserPanel)), 'browser-live: settings panel')
+
+      const sidebarEntryRegistration = { dispose: undefined }
+      const syncSidebarEntry = () => {
+        if (sidebarEntryPreference.value === true) {
+          if (sidebarEntryRegistration.dispose !== undefined) return
+          sidebarEntryRegistration.dispose = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+            name: 'sidebar.panellist',
+            id: SETTINGS_SECTION_ID,
+            order: 40,
+            locale: NS,
+            label: () => t('settingsLabel'),
+          }, LiveIcon))
+        } else if (sidebarEntryRegistration.dispose !== undefined) {
+          sidebarEntryRegistration.dispose()
+          sidebarEntryRegistration.dispose = undefined
+        }
+      }
+      ctx.effect(() => {
+        const unsubscribe = sidebarEntryPreference.subscribe(syncSidebarEntry)
+        syncSidebarEntry()
+        return () => {
+          unsubscribe()
+          sidebarEntryRegistration.dispose?.()
+          sidebarEntryRegistration.dispose = undefined
+        }
+      }, 'browser-live: sidebar entry')
+      ctx.effect(() => {
+        let active = true
+        const load = function () {
+          requestSessions().then(function (result) {
+            if (!active) return
+            if (result.ok) applySettingsResult(result)
+          })
+        }
+        load()
+        const timer = setInterval(load, 10000)
+        window.addEventListener('focus', load)
+        return () => {
+          active = false
+          clearInterval(timer)
+          window.removeEventListener('focus', load)
+        }
+      }, 'browser-live: sidebar preference')
     }
 
     return {

@@ -130,6 +130,18 @@ function writeDefaultPage(value) {
   return normalized
 }
 
+function readSidebarEntry() {
+  return readSettings().sidebarEntry !== false
+}
+
+function writeSidebarEntry(enabled) {
+  const settings = readSettings()
+  settings.sidebarEntry = enabled === true
+  mkdirSync(STATE_DIR, { recursive: true })
+  writeFileSync(SETTINGS_FILE, `${JSON.stringify(settings, null, 2)}\n`)
+  return settings.sidebarEntry
+}
+
 export const name = 'browser-live'
 export const inject = ['webServer', 'tools', 'agents']
 
@@ -2460,7 +2472,11 @@ export function apply(ctx) {
       res.end(JSON.stringify(body))
     }
     if (req.method === 'GET') {
-      reply(200, { ok: true, sessions: listRunningBrowserSessions() })
+      reply(200, {
+        ok: true,
+        sessions: listRunningBrowserSessions(),
+        settings: { sidebarEntry: readSidebarEntry() },
+      })
       return
     }
     if (req.method !== 'POST') {
@@ -2534,6 +2550,11 @@ export function apply(ctx) {
     if (body.op === 'disable-all-agent-tools') {
       const disabled = disableAllAgentToolAccess()
       reply(200, { ok: true, disabled })
+      return
+    }
+    if (body.op === 'set-sidebar-entry') {
+      const enabled = writeSidebarEntry(body.enabled === true)
+      reply(200, { ok: true, enabled })
       return
     }
     reply(400, { ok: false, error: 'unknown-op' })
