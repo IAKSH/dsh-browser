@@ -8,8 +8,9 @@
  *   GET  /browser-live/stream   SSE: {t:'frame', d:<base64 jpeg>} and {t:'state', ...}
  *   POST /browser-live/control  control claim / input / viewport
  *
- * The plugin owns the browser runtime: it starts the system Chromium over CDP
- * (default http://127.0.0.1:9222), keeps its state under `$DSH_HOME/browser-live`,
+ * The plugin owns the browser runtime: it launches a per-session Chromium in a
+ * bwrap sandbox with its own profile, talks to it over a `--remote-debugging-pipe`
+ * pipe (no TCP debug port), keeps its state under `$DSH_HOME/browser-live`,
  * mirrors its pages, and exposes a `browser` tool for agent-driven actions.
  * Frames come from `Page.startScreencast`. Read-only viewers follow whichever
  * page repainted last; a controller pins one page and forwards pointer, wheel,

@@ -26,7 +26,7 @@
 | `client.js` | 客户端：注册右侧边栏的实时画面标签页 |
 | `cordis.patch.yml` | 将 `@local/dsh-browser-live` 插入 DSH 配置 |
 | `locale/` | 中英文名称与描述 |
-| `dev/` | 集成测试与截图素材 |
+| `dev/` | 本地集成测试与开发 harness（需要系统安装 Chromium 与 bwrap） |
 
 ## 依赖与环境变量
 
