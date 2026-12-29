@@ -7,6 +7,8 @@
  *   GET  /browser-live          HTML page (img + EventSource + control UI)
  *   GET  /browser-live/stream   SSE: {t:'frame', d:<base64 jpeg>} and {t:'state', ...}
  *   POST /browser-live/control  control claim / input / viewport
+ *   GET  /browser-live/sessions list sessions with a running browser
+ *   POST /browser-live/sessions close browsers / manage Agent access
  *
  * The plugin owns the browser runtime: it launches a per-session Chromium in a
  * bwrap sandbox with its own profile, talks to it over a `--remote-debugging-pipe`
@@ -21,13 +23,14 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { accessSync, constants as fsConstants, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { accessSync, constants as fsConstants, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 const PAGE_PATH = '/browser-live'
 const STREAM_PATH = '/browser-live/stream'
 const CONTROL_PATH = '/browser-live/control'
+const SESSIONS_PATH = '/browser-live/sessions'
 const FRAME_GAP_MS = 100      // at most ~10 frames/s per viewer
 const RETRY_MS = 2000         // reconnect to the browser after a CDP drop
 const MAX_CONTROL_BODY = 256 * 1024
@@ -208,6 +211,7 @@ const PAGE = `<!doctype html>
       <input id="defaultUrl" type="text" placeholder="https://example.com/（留空为空白页）" spellcheck="false" autocomplete="off">
     </label>
     <p class="tip">留空使用 about:blank。保存后对所有会话之后启动的浏览器，以及不带 URL 的新建标签页生效。</p>
+    <p class="tip">所有正在运行的浏览器会话请在 DSH 设置 →「Agent 浏览器」中管理。</p>
     <div class="row">
       <button class="ctl" id="settingsCancel" type="button">取消</button>
       <button class="ctl on" id="settingsSave" type="submit">保存</button>
@@ -1007,6 +1011,7 @@ class BrowserLauncher {
     const capture = (chunk) => {
       const text = chunk.toString()
       this.lastOutput = `${this.lastOutput}${text}`.slice(-4000)
+      if (log.writableEnded || log.destroyed) return
       try { log.write(text) } catch {}
     }
     child.stdout.on('data', capture)
@@ -1652,6 +1657,17 @@ export function apply(ctx) {
   const publishState = () => {
     for (const [clientId, res] of clients) {
       send(res, `data: ${JSON.stringify({ ...baseState(), control: controllerId === clientId })}\n\n`)
+    }
+  }
+
+  const browserSnapshot = () => {
+    const status = mirror?.online === true
+      ? 'running'
+      : (launcher?.starting !== undefined || launcher?.child !== undefined ? 'starting' : 'stopped')
+    return {
+      status,
+      pageUrl: mirror?.current.url ?? '',
+      agentTool: readAgentToolPreference(sessionId),
     }
   }
 
@@ -2342,6 +2358,8 @@ export function apply(ctx) {
     streamHandler,
     controlHandler,
     publishState,
+    browserSnapshot,
+    closeBrowserManually,
     runBrowserTool,
     dispose,
   }
@@ -2383,6 +2401,142 @@ export function apply(ctx) {
     const agent = ctx.agents.get(sessionId)
     if (agent !== undefined) syncAgentToolAccess(agent)
     states.get(sessionId)?.publishState()
+  }
+
+  const sessionTitleFor = (sessionId) => {
+    const agent = ctx.agents.get(sessionId)
+    if (agent === undefined) return ''
+    try {
+      const service = typeof ctx.get === 'function' ? ctx.get('sessionTitle') : undefined
+      const snapshot = service?.get?.(agent.session)
+      return typeof snapshot?.title === 'string' ? snapshot.title : ''
+    } catch {
+      return ''
+    }
+  }
+
+  const listRunningBrowserSessions = () => {
+    const sessions = []
+    for (const [sessionId, state] of states) {
+      const snapshot = state.browserSnapshot()
+      if (snapshot.status === 'stopped') continue
+      sessions.push({
+        sessionId,
+        title: sessionTitleFor(sessionId),
+        status: snapshot.status,
+        pageUrl: snapshot.pageUrl,
+        agentTool: snapshot.agentTool,
+      })
+    }
+    sessions.sort((a, b) => (a.title || a.sessionId).localeCompare(b.title || b.sessionId))
+    return sessions
+  }
+
+  const disableAllAgentToolAccess = () => {
+    let disabled = 0
+    let entries = []
+    try { entries = readdirSync(SESSIONS_DIR, { withFileTypes: true }) } catch {}
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const file = path.join(SESSIONS_DIR, entry.name, AGENT_TOOL_FILE)
+      try {
+        const value = JSON.parse(readFileSync(file, 'utf8'))
+        if (value?.enabled !== true) continue
+        writeFileSync(file, `${JSON.stringify({ enabled: false }, null, 2)}\n`)
+        disabled += 1
+      } catch {}
+    }
+    for (const agent of ctx.agents.list()) syncAgentToolAccess(agent)
+    for (const state of states.values()) state.publishState()
+    return disabled
+  }
+
+  const sessionsHandler = async (req, res) => {
+    const reply = (status, body) => {
+      if (res.writableEnded) return
+      res.statusCode = status
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      res.setHeader('cache-control', 'no-store')
+      res.end(JSON.stringify(body))
+    }
+    if (req.method === 'GET') {
+      reply(200, { ok: true, sessions: listRunningBrowserSessions() })
+      return
+    }
+    if (req.method !== 'POST') {
+      res.setHeader('allow', 'GET, POST')
+      reply(405, { ok: false, error: 'method' })
+      return
+    }
+    let body
+    try {
+      body = await readJsonBody(req, MAX_CONTROL_BODY)
+    } catch {
+      reply(400, { ok: false, error: 'bad-request' })
+      return
+    }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      reply(400, { ok: false, error: 'bad-request' })
+      return
+    }
+    if (body.op === 'close-session') {
+      if (!validSessionId(body.sessionId)) {
+        reply(400, { ok: false, error: 'bad-session' })
+        return
+      }
+      const state = states.get(body.sessionId)
+      if (state === undefined || state.browserSnapshot().status === 'stopped') {
+        reply(200, { ok: true, closed: false })
+        return
+      }
+      try {
+        const closed = await state.closeBrowserManually()
+        reply(200, { ok: true, closed })
+      } catch {
+        reply(503, { ok: false, error: 'close-failed' })
+      }
+      return
+    }
+    if (body.op === 'close-all') {
+      const targets = []
+      for (const state of states.values()) {
+        if (state.browserSnapshot().status !== 'stopped') targets.push(state)
+      }
+      const results = await Promise.allSettled(targets.map((state) => state.closeBrowserManually()))
+      let closed = 0
+      let failed = 0
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          if (result.value === true) closed += 1
+        } else {
+          failed += 1
+        }
+      }
+      if (failed > 0) reply(503, { ok: false, error: 'close-failed', closed, failed })
+      else reply(200, { ok: true, closed, failed })
+      return
+    }
+    if (body.op === 'set-agent-tool') {
+      if (!validSessionId(body.sessionId)) {
+        reply(400, { ok: false, error: 'bad-session' })
+        return
+      }
+      const sessionId = body.sessionId
+      if (!states.has(sessionId) && ctx.agents.get(sessionId) === undefined) {
+        reply(404, { ok: false, error: 'unknown-session' })
+        return
+      }
+      const enabled = body.enabled === true
+      setAgentToolEnabled(sessionId, enabled)
+      reply(200, { ok: true, enabled })
+      return
+    }
+    if (body.op === 'disable-all-agent-tools') {
+      const disabled = disableAllAgentToolAccess()
+      reply(200, { ok: true, disabled })
+      return
+    }
+    reply(400, { ok: false, error: 'unknown-op' })
   }
 
   const browserTool = {
@@ -2450,6 +2604,11 @@ export function apply(ctx) {
     kind: 'exact', path: CONTROL_PATH, auth: 'required',
     handler: withSession((state, req, res) => state.controlHandler(req, res)),
   }), `browser-live: POST ${CONTROL_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: SESSIONS_PATH, auth: 'required',
+    handler: sessionsHandler,
+  }), `browser-live: GET/POST ${SESSIONS_PATH}`)
 
   ctx.effect(() => ctx.tools.register(browserTool), 'browser-live: browser tool')
 
